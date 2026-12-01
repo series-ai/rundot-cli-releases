@@ -20,8 +20,10 @@ Looking for the SDK API docs? They ship inside the `@series-inc/rundot-game-sdk`
   - [ai setup](#ai-setup)
   - [game](#game-commands)
   - [generate](#generate-commands)
+  - [analytics](#analytics-commands)
   - [intel](#intel-commands)
   - [socials](#social-launch-packet-commands)
+  - [leaderboard](#leaderboard-commands)
   - [rooms](#rooms-commands)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -282,6 +284,7 @@ rundot deploy
 
 **Options:**
 
+- `--requires-liveops`: Require a LiveOps server config for this build before the public tag can change.
 - `--game-id`: The game ID to deploy (reads from `game.config.prod.json` if not provided)
 - `--build-path`: Path to your game's distribution/build folder
 - `--bump`: Version bump type - `major`, `minor`, or `patch` (default: `minor`)
@@ -305,8 +308,9 @@ rundot deploy
 2. Uploads the new version to RUN.world storage
 3. Creates a new version entry for your game
 4. Updates the `dev` tag to point to the new version
-5. Optionally sets the version as public (visible in explore page)
-6. Returns the share URL for both public and unlisted access, with a scannable QR code printed in the terminal
+5. Writes the `kitId` and `keywords` from your game config to the game
+6. Optionally submits the version for review to go public (visible in explore page). If the game has no keywords yet, RUN picks some shortly after. Deploy prints the tags the game has when the submission goes through (`Tags (picked by RUN): ...` plus the `rundot game set-keywords` line to change them when RUN chose them). See [Game keywords](#game-keywords)
+7. Returns the share URL for both public and unlisted access, with a scannable QR code printed in the terminal
 
 **Machine-readable output (`--json`):**
 
@@ -322,6 +326,14 @@ on the ordering of other output.
 `visibility` is the tag the deploy actually wrote: `private` for a default
 unlisted deploy, `review` for `--public` (the `public` tag is written by the
 review process, not by deploy).
+
+On a `--public` deploy the line also carries the game's tags after the review
+submission: `keywords` (array), `keywordsSource` (`"auto"` when RUN picked
+them, `"creator"` when you set them; omitted when unknown), as stored when the
+submission went through. RUN's picks for a game with no keywords land shortly
+after, so they aren't in this line; `rundot game info` shows them. They're omitted on unlisted deploys and when the server doesn't report them.
+Best-effort warnings (for example a failed keyword sync) go to stderr under
+`--json`.
 
 On failure the command prints a JSON error line and still exits 1:
 
@@ -644,13 +656,16 @@ rundot game set-name "New Game Name"
 Updates the description of your game.
 
 ```bash
-rundot game set-description --description "New description"
+rundot game set-description "New description"
 ```
+
+**Arguments:**
+
+- `description`: The new description for your game
 
 **Options:**
 
 - `--game-id`: The game ID (reads from `game.config.prod.json` if not provided)
-- `--description`: The new description for your game
 - `--env`: Environment to update (Series-internal)
 
 ### game list-versions
@@ -665,6 +680,33 @@ rundot game list-versions
 
 - `--game-id`: The game ID (reads from `game.config.prod.json` if not provided)
 - `--env`: Environment to list versions from (Series-internal)
+
+### game comments
+
+Lists active player comments and replies on your game (newest first), including thread summary counts, pinned state, likes, creator hearts, and author usernames. Deleted comments and moderation internals are omitted. Requires an owner/editor login (`rundot login`) or the game's `rk_` deploy key (`rundot login --api-key-stdin`).
+
+```bash
+# Read the newest page for the game in the current directory
+rundot game comments
+
+# Save a 50-item JSON page to a file
+rundot game comments --game-id "$GAME_ID" --limit 50 --json > comments.json
+
+# Continue to the next page using nextCursor
+rundot game comments --game-id "$GAME_ID" --cursor "$NEXT_CURSOR" --json
+
+# Inspect a single top-level comment thread and its active replies (oldest first)
+rundot game comments --thread "$COMMENT_ID"
+```
+
+**Options:**
+
+- `--game-id`: Game ID (defaults to `game.config.<env>.json` in the current directory)
+- `--limit <count>`: Comments per page, `1`–`50` (default: `25`)
+- `--cursor <cursor>`: Pagination cursor from a previous page for the same game, environment, and `--thread`
+- `--thread <comment-id>`: Top-level comment ID to inspect with its active replies oldest-first
+- `--json`: Print one camelCase JSON page object to stdout (diagnostics go to stderr)
+- `--env`: Environment to target (Series-internal)
 
 ### game upload-build
 
@@ -738,7 +780,20 @@ rundot game set-public
 - `--env`: Environment to update (Series-internal)
 
 **What it does:**
-Makes your game discoverable in search results and visible on your public profile. The share URL and a scannable QR code are printed in the terminal.
+Makes your game discoverable in search results and visible on your public profile. The share URL and a scannable QR code are printed in the terminal, followed by the game's tags (and, when RUN just picked them, how to change them).
+
+### Game keywords
+
+Keywords (tags) drive search and recommendations. If a game has none when it's submitted for review, RUN picks some; once you set your own, RUN leaves them alone. `rundot game info` shows the current list, marked `(picked by RUN)` when RUN chose it.
+
+```bash
+rundot game set-keywords "cozy,puzzle,farming"   # replace the whole list
+rundot game add-keywords "retro,sim"             # append to the current list
+rundot game remove-keywords "puzzle"             # drop keywords (case-insensitive)
+rundot game suggest-keywords                     # print suggestions; changes nothing
+```
+
+`add-keywords` and `remove-keywords` take a comma-separated list, ignore case when matching, and keep `game.config.prod.json` in step when it exists. `rundot game delete-keyword <keyword>` is the single-keyword form of `remove-keywords`.
 
 ### game set-private
 
@@ -963,6 +1018,20 @@ root or nearest Git root. You can run them from the repository root or from a fo
 inside that project tree. Outside a Git repository, it uses the current directory.
 It does not create a second campaign tree below an existing `rundot/` folder.
 
+### Creator analytics exports
+
+Run `rundot analytics queries` to see which exports accept dates. The start date is inclusive. The end date is exclusive. Use UTC dates in `YYYY-MM-DD` form and a range of up to 90 days. The end date can be no later than the current UTC date. With only `--since`, the export ends at the start of the current UTC date. With only `--until`, the export uses the query's usual 7- or 30-day lookback before that date.
+
+For `crash_sessions_7d`, `error_breakdown_7d`, `error_signatures_7d`, and `platform_job_health_7d`, the start date must be on or after the current UTC date minus seven days. This limit also applies to the start date calculated from `--until` alone. The API returns HTTP 400 if the start date is too early.
+
+```bash
+rundot analytics export funnel_steps_30d --game-id <id> --since 2026-11-13 --until 2026-11-20 --output funnel.csv
+```
+
+Funnel counts and conversion are calculated separately for each platform and game build. Each observed step name has its own row. The conversion denominator counts distinct sessions across all names at the previous step number in the same group.
+
+`custom_event_metrics_30d` provides `unique_players` per event, platform, and build. Use one value per group. Rows with `row_kind=event` report event occurrences. Rows with `row_kind=parameter` report numeric samples and appear first.
+
 ### Marketing budget and supplied art
 
 Marketing budgets accept whole credits only. 1,000 credits = $1 USD.
@@ -1063,6 +1132,25 @@ attribution tags, or provider error text. Those are RUN internals; the server wi
 them for creators and only a platform operator sees them. See
 [the deferred deep-link specification](../docs/marketing-deep-links.md).
 
+### Store pages (custom store listings and custom product pages)
+
+`rundot marketing store` manages a game's Google Play custom store listing
+(`--store google`) and App Store custom product page (`--store apple`).
+`prepare` creates `rundot/store-listing/<store>/store-listing.json` and image
+folders, `submit` uploads them for RUN.game review, `status` shows both stores,
+`pull` downloads the server package, and the game owner runs `enable` or
+`disable`. `submit`, `prepare` and `status` print the review disclaimer. Signed
+upload URLs are never printed. Admin commands are hidden: `list`, `approve`,
+`reject`, `cancel`, `send`, `mark-in-store-review`, `mark-live`,
+`mark-store-rejected`, `retire`, `export`, `inventory`. With App Store
+automation on (`inventory --store apple --automation on`, production only),
+`send --store apple --version <v>` submits an approved page to App Store
+review and a server sync records Apple's result.
+
+`marketing prepare --network meta` inherits a live, enabled store page into
+`campaign.json` (`storePageSource`). `--csl off` / `--cpp off` opt the campaign
+out (`storePageOptOut`).
+
 ## Unity Ads marketing
 
 Unity is available when enabled. Create separate paused campaigns for iOS and
@@ -1070,10 +1158,27 @@ Android:
 
     rundot marketing prepare --name launch-ios --network unity --platforms ios --target-cpi 3.00 --budget 500000
 
-Unity requires exactly one square creative and one MP4. `marketing generate` creates
-the MP4 from the prepared video brief after its `[[AGENT: ...]]` direction is filled.
+Unity defaults to `--creative-format video`, which requires one square creative and one MP4. Pass `--creative-format playable` (single-file HTML playable, 0 square images, 0 video) or `--creative-format video+playable` (1 MP4 + 1 HTML playable, 0 square images) to ship Unity playables. `marketing generate` creates the MP4 from the prepared video brief (when required) and compiles the playable via `npx vite build --mode playable-unity`.
 Submit creates a paused campaign and waits for creative approval before it can be
 launched. Use marketing status to see the provider, platform, campaign ID, and readiness.
+
+### Playable ads (Google, Meta, Unity)
+
+Add an interactive playable ad to a Google or Meta app campaign with `--with-playable` (or `--creative-format playable|video+playable` on Unity) and optional `--playable-orientation responsive|portrait|landscape`. Playables are supported on app legs (`android`, `ios`) only; `web` legs and Meta `--budget-mode abo` are refused.
+
+- `marketing generate` builds your game automatically via `npx vite build --mode playable-<network>` into a temporary `dist-playable/<network>-<runId>` folder that it deletes after it copies the artifact (Google `playable/0.zip` ≤ 5 MB decimal; Meta `playable/0.html` ≤ 2 MB decimal + required lead-in MP4; Unity `playable/0.html` ≤ 5 MB decimal) and validates offline rules locally.
+- `marketing preview` launches a loopback HTTP simulator on `localhost` with strict offline CSP headers and simulated Google `ExitApi`, Meta `FbPlayableAd`, or Unity MRAID hooks (press Ctrl+C to stop).
+
+## Analytics request limits
+
+The analytics commands are generally available.
+
+Each account can make 30 `rundot analytics export` requests per 60-second window across its games.
+
+SQL-backed exports share four admission slots per warehouse. If all four are in use, the service returns `429 EXPORT_BUSY` with a `Retry-After` header before it submits a query. The CLI shows the suggested delay. The service uses a 120-second export deadline and returns `504 EXPORT_DEADLINE_EXCEEDED` when that deadline expires. The CLI sends one request and displays the error. Start a new command when you want to retry.
+`rundot analytics queries` has a separate limit of 10 requests per 60-second window.
+Run exports in sequence. If HTTP 429 includes `Retry after N seconds.`, wait that long and
+run the failed command again. If the CLI shows no delay, stop the batch and try again later.
 
 ## Generate Commands
 
@@ -1092,8 +1197,7 @@ rundot generate <kind> [options]
 > (or `true`) in your environment: `stats`, `collectibles`, and the `image`
 > utility group (`image depth` / `remove-bg` / `upscale` / `turnaround`). The `image`
 > utilities are also prod-only and require an interactive `rundot login` (they
-> reject `rk_` API-key sessions). The `analytics` group is shown to everyone (not
-> gated behind `RUNDOT_BETA_FEATURES`) but is still labeled **(beta)**.
+> reject `rk_` API-key sessions).
 
 ### Behavior shared by all generate commands
 
@@ -1191,6 +1295,8 @@ rundot generate image --prompt "A brave knight in golden armor, fantasy game art
 - `--aspect-ratio`: Aspect ratio (e.g. `16:9`, `1:1`).
 - `--model`: Model to use for generation (default: `gemini-3.1-flash-image-preview`).
 - `--image-size`: Native output resolution `1K`, `2K`, or `4K` (only supported by `gemini-3-pro-image-preview`).
+- `--background`: Native background mode `auto`, `transparent`, or `opaque` (requires a GPT Image `--model` such as `gpt-image-2`, `gpt-image-2.5-flare`, or `gpt-image-2.5-sunburst`; default is Gemini).
+- `--custom-param`: Pass an allowlisted model-specific parameter as `key=value` (repeatable, alias `--provider-option`; e.g. `--custom-param background=transparent`).
 - `--negative-prompt`: Negative guidance text (max 1000 chars).
 - `--seed`: Reproducibility seed.
 - `--reference-image`: Reference image — local file path, HTTPS URL, data URI, or creator-storage key. Repeat up to 10 times. Local files are uploaded automatically.
@@ -1552,9 +1658,10 @@ rundot game generate-3d --mode text-to-3d --prompt "A stone pillar" --json
 - `--image-url`: URL of the input image (required for `image-to-3d` if you do not provide `--image-file-key`).
 - `--image-file-key`: Creator-storage file key of the input image.
 - `--mode`: Generation mode: `image-to-3d` or `text-to-3d` (default: `image-to-3d`).
-- `--provider`: 3D model provider: `pixal3d`, `hunyuan3d-v3.1-pro`, `trellis-2`, `meshy`, `tripo-v2.5`, `rodin-v2.5` (default: `hunyuan3d-v3.1-pro`).
+- `--provider`: 3D model provider: `pixal3d`, `hunyuan3d-v3.1-pro`, `trellis-2`, `meshy` (Meshy 7.1), `tripo-v2.5`, `rodin-v2.5` (default: `hunyuan3d-v3.1-pro`).
 - `--quality`: Generation quality: `draft`, `standard`, `high` (default: `standard`).
-- `--seed`: Reproducibility seed.
+- `--seed`: Reproducibility seed. Meshy image-to-3d ignores it.
+- `--back-image-url`, `--left-image-url`, `--right-image-url`, `--top-image-url`, `--bottom-image-url`: Additional view images for `image-to-3d` (Hunyuan: up to 6 total images; Rodin: up to 5 total; Meshy: up to 4 total).
 - `--game-id`: Game ID for billing (optional; omitted values bill the creator account).
 - `--max-credits`: Maximum credits allowed for generation (non-negative safe integer).
 - `--out`: Output file path (default: `output.glb`).
@@ -1687,7 +1794,7 @@ credits (1,000 credits = $1):
 
 | Action | Cost |
 |---|---|
-| `search`, `snapshot`, `whats-hot`, `balance` | Free (rate-limited) |
+| `search`, `snapshot`, `whats-hot`, `zeitgeist`, `balance` | Free (rate-limited) |
 | `dossier` download of an existing dossier | A free weekly allowance per tier (creator 1 … max 5), then **1,000 credits** each |
 | `dossier --generate` (build a dossier that doesn't exist yet) | **10,000 credits**, charged only on success |
 | Weekly "What's Hot" email | Free with an active subscription |
@@ -1719,14 +1826,19 @@ rundot intel snapshot roblox:994732206
 rundot intel snapshot roblox:994732206 --json
 ```
 
-Free headline metrics: top rank, rating velocity, modeled downloads (`Est.`
-band), concurrent players and Steam owners where listed, and active-creative
-counts. Steam snapshots also include price, release, genres, top weighted
-tags, English/all-language review summaries, and average playtime. Roblox
-snapshots include playing count, lifetime visits, favorites, votes, genres,
-creator, and the latest daily average/peak player metrics when historical
-coverage exists. Use `intel search` first when a name is ambiguous, then pass
-the exact `steam:` or `roblox:` app ID.
+Free headline metrics: top rank, chart history, cross-store linked IDs, rating
+velocity, modeled downloads (`Est.` band), concurrent players, CCU peak/history,
+Steam owners and monthly owners trajectory (`Est.` bands) where listed, and
+active-creative counts. Steam snapshots also include price, release, genres, top
+weighted tags, English/all-language review summaries, average/median/2-week
+playtime, Popular Upcoming / Top Wishlisted ranks and hype score, and recent
+English review snippets (`--json`). iOS snapshots include App Store rating,
+version, price, release date, genres, and description (`--json`); Android
+snapshots include Google Play install brackets, rating/review counts, score,
+genre, and price. Roblox snapshots include playing count, lifetime visits,
+favorites, votes, genres, creator, and historical daily series (up to 90
+observed days). Use `intel search` first when a name is ambiguous, then pass the
+exact `steam:` or `roblox:` app ID.
 
 ### intel dossier
 
@@ -1765,6 +1877,16 @@ rundot intel whats-hot
 ```
 
 The global "What's Hot" market digest (aggregate movers). Free.
+
+### intel zeitgeist
+
+```bash
+rundot intel zeitgeist
+rundot intel zeitgeist --json
+```
+
+The weekly cross-platform digest (Mobile, PC, Video, Search) plus upcoming
+events and awareness windows (`thisWeek`, `nextMonth`, `next90`). Free.
 
 ### intel balance
 
@@ -2095,7 +2217,7 @@ rundot ugc cross-app-create --target-app-id <app-id> --content-type <type> --tit
 Update metadata or data payload on an entry you own.
 
 ```bash
-rundot ugc update <entry-id> [--title <title>] [--public true|false] [--tags <csv>] [--set key=value] [--data-file <path> | --data <json>] [--dry-run] [--json]
+rundot ugc update <entry-id> [--set title=<title>] [--set public=true|false] [--set tags=<csv>] [--data-file <path> | --data <json>] [--dry-run] [--json]
 ```
 
 ### ugc delete
@@ -2111,7 +2233,7 @@ rundot ugc delete <entry-id> [--yes] [--game-id <id>]
 List UGC entries that other authors have shared with you as an editor.
 
 ```bash
-rundot ugc shared [--limit <n>] [--cursor <token>] [--save <file>] [--game-id <id>]
+rundot ugc shared [--content-type <type>] [--limit <n>] [--cursor <token>] [--game-id <id>]
 ```
 
 ### ugc members
@@ -2150,8 +2272,40 @@ rundot ugc admin resolve <report-id> --action reviewed|dismissed
 rundot ugc admin publish --author-id <uid> --author-name <name> --content-type <type> --title <title> (--data-file <path> | --data <json>)
 
 # Update an entry as admin (with author reassignment or --skip-moderation)
-rundot ugc admin update <entry-id> [--author-id <uid>] [--author-name <name>] [--skip-moderation] [--title <title>]
+rundot ugc admin update <entry-id> [--set author=<profile-id>] [--set title=<title>] [--skip-moderation] [--data-file <path> | --data <json>]
 ```
+
+## Leaderboard Commands
+
+Inspect and moderate live leaderboards, cohort buckets, and anti-cheat bans. Every command accepts `--game-id <id>` (falls back to `game.config.*.json`) and `--env`.
+
+```bash
+# Show leaderboard config and instance IDs for a date (defaults to today)
+rundot leaderboard config [--date <iso-date>] [--save <path>] [--game-id <id>]
+
+# List top scores for a global board or cohort bucket ID
+rundot leaderboard scores <leaderboard-id> [--include-shadow-banned] [--limit <n>] [--save <path>]
+
+# View a player's score, trust state, and cohort bucket/tier details (JSON)
+rundot leaderboard player <leaderboard-id> <profile-id> [--save <path>]
+
+# View summary stats for a board or cohort bucket
+rundot leaderboard stats <leaderboard-id> [--save <path>]
+
+# Remove one player's score or reset all scores on a board
+rundot leaderboard remove <leaderboard-id> <profile-id>
+rundot leaderboard reset <leaderboard-id> --confirm
+
+# Shadow-ban across all boards & cohort buckets (also voids pending unclaimed league rewards)
+rundot leaderboard ban <profile-id> --reason "<text>"
+rundot leaderboard unban <profile-id>
+
+# List all shadow-banned players for the game
+rundot leaderboard shadowbanned [--limit <n>] [--save <path>] [--game-id <id>]
+```
+
+- **Cohort buckets:** `leaderboard scores`, `player`, `stats`, `remove`, and `reset` all accept the cohort bucket ID returned by the API. Calling `leaderboard player <baseId> <profile-id>` returns a `cohort` object (`bucketId`, `tierKey`, `lane`, `quarantined`, `periodInstance`) when the global board ID and profile identify one cohort assignment.
+- **Banning & rewards:** `rundot leaderboard ban` moves scores to shadow across every discovered global board and cohort bucket and voids pending unclaimed league rewards for that player (unbanning restores board visibility but does not restore voided rewards).
 
 ## Rooms Commands
 
@@ -2270,6 +2424,20 @@ rundot rooms admin close-cancel <close-id>
 - `close` authorizes the whole scope, not a list: the server re-resolves the scope when the close arrives. Before sending (with or without `--yes`) it prints the environment, the scope and an estimate of the rooms and players it covers right now, with a preview of those rooms. Orphaned rooms are skipped: nothing is listening on their instance. `--delay` is 0–900 seconds; the room server ignores a close more than 16 minutes ahead.
 - `close-cancel` works until the close fires; after that the server answers 409 and the CLI says it is too late.
 - `close-status` lists each instance as `pending` until it reports. An instance reports once all its rooms have ended, so a delayed close reports after its delay.
+
+### Analytics Commands
+
+```bash
+rundot analytics queries
+rundot analytics export retention_by_platform_rollup_v1 --game-id <id>
+```
+
+Use the published export to match the Creator Hub's counts and UTC cohort
+dates. Its method is the first game start observed in the 90-day scan, with a
+return to the same game on the specified UTC day. The cohort platform comes
+from the first session. A return on any platform counts. The
+`retention_by_platform_30d` key is the legacy live warehouse diagnostic and
+can report different platform counts.
 
 ## Usage Examples
 
@@ -2484,3 +2652,14 @@ The warning does not change service settings or budgets. Without an explicit
 textGen config, the server default caps still apply. Undeclared imageGen,
 audioGen, videoGen, spriteGen, and threeDGen services also use server default
 caps. They do not need an automatically written declaration.
+
+
+## Creator analytics reports
+
+Use `rundot analytics queries --json` to read the report definitions. Use
+`rundot analytics export QUERY --format json --game-id ID` for version 2.
+CSV remains the default. Use
+`rundot analytics overview --game-id ID --output overview.html` for activity
+charts. The report is a local file.
+
+See the [creator CLI report guide](../analytics/knowledge/runbooks/creator-cli-reports.md).
