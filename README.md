@@ -1194,7 +1194,7 @@ rundot generate <kind> [options]
 > in `rundot --help`. The `marketing` command group is also generally available for
 > Meta Android campaigns (other networks and platforms remain beta-gated). A few other
 > command groups remain beta-gated — hidden until you set `RUNDOT_BETA_FEATURES=1`
-> (or `true`) in your environment: `stats`, `collectibles`, and the `image`
+> (or `true`) in your environment: `stats`, `collectibles`, `entitlements`, and the `image`
 > utility group (`image depth` / `remove-bg` / `upscale` / `turnaround`). The `image`
 > utilities are also prod-only and require an interactive `rundot login` (they
 > reject `rk_` API-key sessions).
