@@ -1141,11 +1141,18 @@ folders, `submit` uploads them for RUN.game review, `status` shows both stores,
 `pull` downloads the server package, and the game owner runs `enable` or
 `disable`. `submit`, `prepare` and `status` print the review disclaimer. Signed
 upload URLs are never printed. Admin commands are hidden: `list`, `approve`,
-`reject`, `cancel`, `send`, `mark-in-store-review`, `mark-live`,
+`reject`, `cancel`, `send`, `reset-to-manual`, `mark-in-store-review`, `mark-live`,
 `mark-store-rejected`, `retire`, `export`, `inventory`. With App Store
 automation on (`inventory --store apple --automation on`, production only),
 `send --store apple --version <v>` submits an approved page to App Store
-review and a server sync records Apple's result.
+review and a server sync records Apple's result. With the Play Console worker
+on (`inventory --store google --automation on`, production only),
+`send --store google --version <v>` queues the listing for the worker; after
+Google approves, an admin runs `mark-live`. `inventory --store google
+--release-hold on|off` pauses new worker jobs around an Android release.
+`reset-to-manual --store google` clears a stopped worker job after an admin
+checks Play Console, and `retire --confirm-deleted --delete-in-play-console`
+lets the worker delete the listing before the slot is released.
 
 `marketing prepare --network meta` inherits a live, enabled store page into
 `campaign.json` (`storePageSource`). `--csl off` / `--cpp off` opt the campaign
