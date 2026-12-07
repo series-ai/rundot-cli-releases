@@ -1055,6 +1055,105 @@ checks. Unfilled generation instructions produce a warning. The required prompt
 fields remain in the server moderation and review record. `marketing generate`
 still blocks unfilled instructions.
 
+### AppLovin creator beta
+
+Set `RUNDOT_BETA_FEATURES=1` and use a server where AppLovin is enabled.
+Choose one app platform, a total budget in credits, a flight of 1 to 30 days,
+and a target cost per install in USD.
+
+```bash
+export RUNDOT_BETA_FEATURES=1
+rundot marketing prepare --name app-launch --network applovin --game-id GAME_ID \
+  --platforms android --budget 100000 --days 5 --target-cpi 1.25 --countries US
+rundot marketing generate --name app-launch
+rundot marketing preview --name app-launch
+rundot marketing submit --name app-launch
+rundot marketing status --name app-launch
+rundot marketing stats --name app-launch
+```
+
+Fill the creative briefs before generation, or supply the files in the campaign
+directory. Select one square image for review, 1 to 10 images in `vertical/`,
+and 1 to 10 portrait MP4 files in `video/`. Submit sends the campaign for UA
+approval. Use `status` to check approval and the fixed UTC flight window.
+Use the standard `pause`, `resume`, and `cancel` commands to control the campaign.
+A pause keeps the original end date. Use a new campaign for a different budget
+or flight window.
+
+### AppLovin pilots for RUN operators
+
+Use an interactive RUN admin login and set `RUNDOT_BETA_FEATURES=1`.
+Prepare one OS per pilot. Use the approved Ads Manager media IDs and the
+default app store page. Repeat `--existing-asset` for each asset. Set the
+start to midnight UTC so the budget days match the report days.
+
+```bash
+rundot marketing prepare --name pilot --network applovin --game-id GAME_ID \
+  --platforms android --platform-funded --daily-budget 10000 --days 2 \
+  --starts-at-utc 2026-12-15T00:00:00Z --countries US --goal revenue \
+  --target-cpa 3.00 --existing-asset MEDIA_ID
+rundot marketing preview --name pilot
+rundot marketing submit --name pilot
+rundot marketing status --name pilot
+```
+
+For a game share payload, add `--share-params '{"levelId":"boss-42"}'` or
+`--share-params-file payload.json` to `prepare`. The payload must be a JSON
+object with string values. Use `preview --json` to review it before submit.
+
+Submit registers a pilot for manual draft creation. Review the approved
+media, targeting, dates, tracking links, and moderation in Ads Manager.
+Record the saved draft URL and the attached creative set ID with
+`marketing record --event draft-saved`. Use `record --help` for the other
+manual actions. UA records launch approval after the server reports that the
+required proofs are available. Launch and stop the pilot in Ads Manager.
+The $50 pilot spend ceiling applies across all approved flights.
+
+Use `marketing record --event report --report-file FILE --evidence RECEIPT`
+to import the Ads Manager UTC daily campaign CSV. Use `marketing stats --name
+pilot` to read spend and the vendor delivery metrics from that snapshot.
+The CLI labels RUN cohort metrics unknown when no verified readout is
+available. For `status`, `stats`, and `record`, pass `--network applovin` if
+the campaign manifest is outside your current project.
+
+### PropellerAds creator beta
+
+Use `RUNDOT_BETA_FEATURES=1` with any game that you can edit.
+This beta serves Android phones in the US through in-page push.
+Use a fixed web campaign with a lifetime budget of at least 10,000 credits
+($10 USD).
+
+```bash
+export RUNDOT_BETA_FEATURES=1
+rundot marketing prepare --name push-test --network propellerads --platforms web --budget 10000 --days 1
+rundot marketing generate --name push-test --kind push-icon
+rundot marketing preview --name push-test
+rundot marketing submit --name push-test --dry-run
+```
+
+Read the dry-run output before you submit. The dry run runs the submit checks
+(creative sizes, copy lengths, budget, segment, and CPC), prints the request,
+and uploads nothing. When the output is correct, submit the campaign:
+
+```bash
+rundot marketing submit --name push-test
+rundot marketing status --name push-test
+rundot marketing stats --name push-test
+```
+
+Supply one 192×192 PNG in `push-icon/`. An optional 360×240 PNG goes in
+`push-image/`. Edit `headlines` and `primaryTexts` in `campaign.json` to supply one
+headline of up to 30 characters and one primary text of up to 40 characters.
+Fill the creative briefs before using `generate`. The push-icon brief asks for
+one motif and no text, because the headline names the game. The push-image brief
+asks for one bold subject at 3:2. Submit sends the draft for
+review. Flight and resume require provider readiness, a game page that loads,
+and valid tracking configuration. `marketing stats` shows qualified web play.
+Same-game D1 and D7 remain provisional after the return day closes until the
+source proves coverage.
+Cost per 60-second player uses settled spend after the play window closes.
+`marketing status` shows why a refund is pending.
+
 ### Meta asset limits and Dynamic Creative
 
 Meta Dynamic Creative (placement delivery or any web leg) enforces a combined
@@ -1154,9 +1253,33 @@ Google approves, an admin runs `mark-live`. `inventory --store google
 checks Play Console, and `retire --confirm-deleted --delete-in-play-console`
 lets the worker delete the listing before the slot is released.
 
+For Google Play, pass `--ai-assets all` or `--ai-assets none` to declare the same
+answer for all images at submit. For a mixed package, add an entry such as
+`{"file":"images/play-phone/01.png","aiGeneratedOrEdited":true}` to `images`
+in `store-listing.json` for each file. Use `false` for an image made without AI.
+When you replace a pulled image, update or remove its recorded `sha256` and
+declare that image again. Listings with missing answers use the manual Play
+Console step.
+
 `marketing prepare --network meta` inherits a live, enabled store page into
 `campaign.json` (`storePageSource`). `--csl off` / `--cpp off` opt the campaign
 out (`storePageOptOut`).
+
+## Apple Ads marketing (beta)
+
+Apple Ads (`--network apple`, behind `RUNDOT_BETA_FEATURES=1`) creates iOS Search
+Results (`APPSTORE_SEARCH_RESULTS`) campaigns using Search Match
+(`automatedKeywordsOptIn: true`) and your game's owned, managed, live App Store
+Custom Product Page (`--cpp <uuid>`, or inherited automatically from the game's
+live Apple CPP). No generated ad images or videos are required:
+
+    RUNDOT_BETA_FEATURES=1 rundot marketing prepare --name launch-asa --network apple --budget 100000 --days 7
+    RUNDOT_BETA_FEATURES=1 rundot marketing preview --name launch-asa
+    RUNDOT_BETA_FEATURES=1 rundot marketing submit --name launch-asa
+
+`prepare` defaults `--platforms` to `ios`, inherits the game's live Apple CPP, and
+skips creative prompts. `preview` prints the CPP and App Store destination summary.
+`submit` requires a published `public` game tag and an owned, managed, live Apple CPP.
 
 ## Unity Ads marketing
 
@@ -1167,14 +1290,21 @@ Android:
 
 Unity defaults to `--creative-format video`, which requires one square creative and one MP4. Pass `--creative-format playable` (single-file HTML playable, 0 square images, 0 video) or `--creative-format video+playable` (1 MP4 + 1 HTML playable, 0 square images) to ship Unity playables. `marketing generate` creates the MP4 from the prepared video brief (when required) and compiles the playable via `npx vite build --mode playable-unity`.
 Submit creates a paused campaign and waits for creative approval before it can be
-launched. Use marketing status to see the provider, platform, campaign ID, and readiness.
+launched. Use `rundot marketing status` to see the provider, platform, campaign ID, and readiness.
+For Unity and Reddit, it also shows the saved Flight approval, network review, and delivery.
+When the provider reports impressions or spend, the command shows the observation date.
 
 ### Playable ads (Google, Meta, Unity)
 
 Add an interactive playable ad to a Google or Meta app campaign with `--with-playable` (or `--creative-format playable|video+playable` on Unity) and optional `--playable-orientation responsive|portrait|landscape`. Playables are supported on app legs (`android`, `ios`) only; `web` legs and Meta `--budget-mode abo` are refused.
 
-- `marketing generate` builds your game automatically via `npx vite build --mode playable-<network>` into a temporary `dist-playable/<network>-<runId>` folder that it deletes after it copies the artifact (Google `playable/0.zip` ≤ 5 MB decimal; Meta `playable/0.html` ≤ 2 MB decimal + required lead-in MP4; Unity `playable/0.html` ≤ 5 MB decimal) and validates offline rules locally.
-- `marketing preview` launches a loopback HTTP simulator on `localhost` with strict offline CSP headers and simulated Google `ExitApi`, Meta `FbPlayableAd`, or Unity MRAID hooks (press Ctrl+C to stop).
+- For an SDK build, run `marketing generate --name <name> --kind playable`. It runs `npx vite build --mode playable-<network>` and copies the output into `rundot/marketing/<name>/playable/0.html` for Meta or Unity, or `playable/0.zip` for Google. The SDK checks the result for the target network bridge and CTA. The build uses zero paid AI generations for the playable.
+- For a prebuilt artifact, use `marketing prepare --platform-funded --playable <file>` with the campaign options. Prepare stages the file in the same folder. Add the required companion assets and finish the copy in `campaign.json`.
+- The Meta HTML limit is 2,000,000 bytes. The Unity HTML and Google ZIP limits are 5,000,000 bytes each. Google also limits the ZIP to 512 files and 25,000,000 inflated bytes.
+- Meta needs asset-pool delivery, CBO, a selected square feed image, and exactly one selected MP4 such as `video/0.mp4`. Supply at least one headline and one primary text. Give either field a second distinct option.
+- Run `marketing preview --name <name> --check` for local package and campaign checks. Use `marketing preview --playable <file> --network <network> --check` for a standalone package. Check runs offline and uses the bundled Cloud Run validator when Node is available. If Node is unavailable, the CLI reports the limit and checks the local package. The browser preview can show a valid playable while you fix campaign errors. Submit displays the deployed Cloud Run result before it requests provider creation.
+- `marketing preview --name <name>` opens a local simulator. To inspect one file, use `marketing preview --playable <file> --network <network>`. It simulates Google `ExitApi`, Meta `FbPlayableAd`, or Unity MRAID with offline CSP restrictions. Press Ctrl+C to stop. The provider WebView remains unverified.
+- `marketing submit` creates a PAUSED campaign at the selected ad network queued for UA review in Slack and Admin (where reviewers can inspect the playable, simulated CTA, and provider asset ID before flighting).
 
 ## Analytics request limits
 
