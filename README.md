@@ -14,6 +14,7 @@ Looking for the SDK API docs? They ship inside the `@series-inc/rundot-game-sdk`
   - [login](#login)
   - [init](#init)
   - [deploy](#deploy)
+  - [predeploy](#predeploy)
   - [list-games](#list-games)
   - [update](#update)
   - [skills](#skills-commands)
@@ -367,6 +368,18 @@ RUNDOT_SKIP_UPDATE_CHECK=1 rundot deploy \
   --game-id abc123 --build-path ./dist \
   --bump patch --json --changelog-file ./notes.md
 ```
+
+### predeploy
+
+Check a built game on your machine before upload.
+
+```bash
+rundot predeploy --phase dist --strict --json
+```
+
+The `browser-webview-compatibility` check reports the path and location of top-level await and unguarded `structuredClone` calls. It also checks `Promise.allSettled` and `queueMicrotask` in local workers and in documents where the shim cannot add the compatibility script. It examines built JavaScript and executable inline scripts. It follows local module imports, including Vite's deferred module entries, and literal worker URLs. For computed imports with a local path prefix, it uses the fixed text in the import to find possible local modules. It recognizes direct `typeof` guards and optional calls on members such as `window.structuredClone?.(state)`. Other computed URLs and remote scripts can escape the check. This check covers a fixed set of WebView features.
+
+The same rule runs during deploy. A finding is a warning by default. `--strict` in predeploy, `--preflight-strict` in deploy, or `failOn: warning` in the preflight config makes warnings block. Studio's deploy output shows blocking findings.
 
 ### list-games
 
@@ -1078,7 +1091,8 @@ and 1 to 10 portrait MP4 files in `video/`. Submit sends the campaign for UA
 approval. Use `status` to check approval and the fixed UTC flight window.
 Use the standard `pause`, `resume`, and `cancel` commands to control the campaign.
 A pause keeps the original end date. Use a new campaign for a different budget
-or flight window.
+or flight window. RUN staff can pass `--platform-funded` at `prepare` to fund an
+AppLovin beta campaign on RUN money.
 
 ### AppLovin pilots for RUN operators
 
@@ -1122,6 +1136,8 @@ Use `RUNDOT_BETA_FEATURES=1` with any game that you can edit.
 This beta serves Android phones in the US through in-page push.
 Use a fixed web campaign with a lifetime budget of at least 10,000 credits
 ($10 USD).
+RUN marketing operators can add `--platform-funded` to `prepare`. Then RUN pays
+for the campaign, and no credits are used.
 
 ```bash
 export RUNDOT_BETA_FEATURES=1
@@ -1159,7 +1175,9 @@ Cost per 60-second player uses settled spend after the play window closes.
 Meta Dynamic Creative (placement delivery or any web leg) enforces a combined
 limit of 10 images and videos. In asset-pool mode without a web leg, app-only
 campaigns allow up to 30 images and 10 separate videos. Google campaigns allow up
-to 20 images (10 square + 10 landscape). When `campaign.json` has no ad copy,
+to 20 source images (square + vertical + landscape); each ad uses 20 of their
+landscape, square and portrait versions. Google `purchase` campaigns also generate
+and ship six videos (two each in 16:9, 9:16 and 1:1), uploaded to YouTube at submit. When `campaign.json` has no ad copy,
 `marketing generate` has RUN's ad copywriter write five distinct headlines and
 primary texts; `--refresh-copy` replaces existing copy. See [Marketing Creative Best Practices](venus_cli/Assets/Marketing/prepare-help.md) for full delivery rules and family planning.
 
@@ -1352,18 +1370,24 @@ rundot generate <kind> [options]
   `text`, `image`, `music`, `sfx`, `tts`, `video`,
   `design-voice`, `save-voice`, `list-voices`,
   `estimate`, the `image` utilities (`depth`, `remove-bg`, `upscale`,
-  `turnaround`, `edit`), and the 3D commands (`generate-3d`, `remesh-3d`,
-  `rig-3d`, `animate-3d`).
+  `turnaround`, `edit`), and the 3D commands (`3d`, `remesh-3d`, `retopo-3d`,
+  `rig-3d`, `animate-3d`). The older `game generate-3d` / `remesh-3d` /
+  `rig-3d` / `animate-3d` forms keep working as aliases with the same options.
 
   Two command families stay game-scoped by nature: `game generate-thumbnail`
   (it *is* a game's thumbnail) and the `marketing` / `socials` commands
   (campaigns and launch packets belong to a game). In a game directory they
   still read the config `gameId`. Pass `--game-id` only to override, or when
   you are not in a game directory.
-- **File-key inputs need a game.** Options that take a *file key*
-  (`--image-file-key`, `--model-file-key`, `--reference-file-key`,
-  `--edit-file-key`) resolve through the game-scoped files API, so they are
-  rejected on a gameless call. Pass a direct URL instead. In a game directory the config supplies that game; pass `--game-id` only outside a game directory.
+- **File-key inputs read from one partition.** Options that take a *file key*
+  (`--image-file-key`, `--model-file-key`, a bare key passed to a reference
+  flag) resolve through creator storage: the named game's storage, or your
+  own creator storage when there is no game. A key written under one partition
+  does not resolve under the other. The dedicated sprite flags are the
+  exception: `--reference-file`, `--reference-file-key`, `--edit-file`, and
+  `--edit-file-key` on `generate sprite` name game-scoped SpriteCook assets
+  and still need a game; without one, use the SpriteCook asset-id inputs.
+  Sprite `--source-url` follows the general rule.
 - **Where gameless assets live.** Gameless generations are stored under a
   per-creator partition rather than a game's, and their background jobs are
   polled/drained there too. List and remove them with [`rundot assets`](#assets) — same `--game-id`
@@ -1401,6 +1425,9 @@ by the options that affect its price:
 rundot generate estimate image --model gemini-3-pro-image-preview --image-size 4K
 rundot generate estimate music --duration 60
 rundot generate estimate text --model claude-sonnet-4-6 --messages-file ./messages.json --max-tokens 2000
+rundot generate estimate model3D --provider hunyuan3d-v3.1-pro --mode text-to-3d
+rundot generate estimate animate-model3D --animations idle,walk
+rundot generate estimate upscale --content-type image/png --resolution 1080p
 ```
 
 Fixed RUN-priced operations are labeled `exact at current pricing`. Variable-cost
@@ -1774,19 +1801,19 @@ rundot image edit --prompt "put the character from image 1 into the scene from i
   --input ./hero.png --input ./scene.png --image-size 2K --out ./composed.png
 ```
 
-### game generate-3d
+### generate 3d
 
 Generate a 3D model (GLB) from a text prompt or an input image.
 
 ```bash
 # Text-to-3D generation
-rundot game generate-3d --mode text-to-3d --prompt "A fantasy treasure chest" --out ./chest.glb
+rundot generate 3d --mode text-to-3d --prompt "A fantasy treasure chest" --out ./chest.glb
 
 # Image-to-3D generation
-rundot game generate-3d --mode image-to-3d --image-url https://example.com/item.png --out ./item.glb
+rundot generate 3d --mode image-to-3d --image-url https://example.com/item.png --out ./item.glb
 
 # Machine-readable receipt output
-rundot game generate-3d --mode text-to-3d --prompt "A stone pillar" --json
+rundot generate 3d --mode text-to-3d --prompt "A stone pillar" --json
 ```
 
 **Options:**
@@ -1838,18 +1865,18 @@ The command writes a `<output>.json` sidecar file next to the model. It records:
 
 The command writes the sidecar immediately after the API returns a generation ID and before the download starts. This step preserves the remote generation identity if the download fails.
 
-### game animate-3d
+### generate animate-3d
 
 Generate 3D character animation clips from a local GLB model or a previous rig. Saves the rigged base model and all requested canonical animation clips (`anim_<name>.glb`).
 
 ```bash
 # Animate a local GLB model with canonical presets
-rundot game animate-3d --input public/models/hero.glb --source-sha256 e3b0c4... \
+rundot generate animate-3d --input public/models/hero.glb --source-sha256 e3b0c4... \
   --animations idle,walk --max-credits 800 --client-ref "hero-anim" \
   --out-dir public/assets/animations3d/hero --json
 
 # Resume missing downloads from existing receipt
-rundot game animate-3d --out-dir public/assets/animations3d/hero --resume --json
+rundot generate animate-3d --out-dir public/assets/animations3d/hero --resume --json
 ```
 
 **Options:**
@@ -1861,7 +1888,7 @@ rundot game animate-3d --out-dir public/assets/animations3d/hero --resume --json
 - `--out-dir`: Destination directory for the model and clip bundle (default: current directory).
 - `--max-credits`: Maximum credits allowed for generation (non-negative safe integer).
 - `--client-ref`: Opaque correlation ID echoed in job events and receipt.
-- `--game-id`: Game ID for file upload and billing.
+- `--game-id`: Game ID for file upload and billing (optional; with no game, the upload uses your creator storage and the call bills you).
 - `--force`: Overwrite existing files in legacy mode.
 - `--resume`: Download missing outputs from known URLs in existing sidecar without re-submitting.
 - `--json`: Machine-readable JSON output.
@@ -1873,16 +1900,17 @@ rundot game animate-3d --out-dir public/assets/animations3d/hero --resume --json
 3. The CLI normalizes animations to canonical set (`idle`, `walk`, `run`, `jump`).
 4. The CLI uploads the source GLB privately via `FilesApiClient`.
 5. The CLI writes an atomic pending intent sidecar at `<out-dir>/model.glb.json` with status `"dispatching"`.
-6. The CLI calls `POST /v1/threedgen/{gameId}/sync-animate`.
+6. The CLI calls `POST /v1/threedgen/{gameId}/sync-animate`, or `POST /v1/threedgen/sync-animate` with no game.
 7. The CLI updates the sidecar to `"download_pending"` with model and clip URLs.
 8. The CLI downloads rigged base model `<out-dir>/model.glb` and every requested clip `<out-dir>/anim_<name>.glb` (≤ 23 MiB each) and validates GLB2 structure on each file.
 9. If any clip fails or is missing, the command fails and does not mark the receipt as `"saved"`.
 10. When all files are verified and durable, the CLI writes `<out-dir>/model.glb.json` with status `"saved"`.
 
-> **Related generation commands.** Other 3D commands (`game remesh-3d`,
-> `game rig-3d`) and image-utility commands
-> (`image depth`, `image remove-bg`, `image upscale`) live outside the `generate`
-> group and are not yet documented here.
+> **Related generation commands.** The other 3D commands are in the same
+> group: `generate remesh-3d`, `generate retopo-3d` (`--polygon-type` and
+> `--face-level`), and `generate rig-3d`. Image-utility commands
+> (`image depth`, `image remove-bg`, `image upscale`) live outside the
+> `generate` group.
 
 ## Assets
 
@@ -2283,6 +2311,19 @@ Upload a file. With `--profile-id`, writes into that player's file space
 (operator restore, audit-logged server-side); without it, writes to your own
 developer file space.
 
+### files creator-list / files creator-delete
+
+```bash
+rundot files creator-list [--limit <n>] [--cursor <cursor>] [--prefix <prefix>] [--json]
+rundot files creator-delete <key> [--yes]
+```
+
+List or delete files in your gameless creator storage (the partition
+`rundot generate` uploads local references to when there is no game).
+Deleting refunds the file's storage quota at once. Transient reference
+uploads (`_rundot-ref-` keys) to gameless creator storage also expire on
+the server after 7 days; uploads to a game's storage stay until deleted.
+
 ### files delete / files clear
 
 ```bash
@@ -2555,12 +2596,20 @@ rundot rooms admin close --game <gameId> [--delay <seconds>] [--yes]
 # Follow or cancel a close by the id `rooms admin close` printed
 rundot rooms admin close-status <close-id>
 rundot rooms admin close-cancel <close-id>
+
+# Show a game's room host (cloud-run or durable-objects), and whether Durable Objects would accept the game
+rundot rooms admin backend status <gameId>
+
+# Move a game's rooms to a host. --reason is required and kept with the placement
+rundot rooms admin backend set <gameId> --host <cloud-run|durable-objects> --reason <text>
 ```
 
 - `list` warns when the server hit its 2000-room read cap: the list is then incomplete and every count is a lower bound. A room's state is `live`, `orphaned` (its instance has no fresh heartbeat), or `closes in <t> [<close-id>]` when a close is pending.
 - `close` authorizes the whole scope, not a list: the server re-resolves the scope when the close arrives. Before sending (with or without `--yes`) it prints the environment, the scope and an estimate of the rooms and players it covers right now, with a preview of those rooms. Orphaned rooms are skipped: nothing is listening on their instance. `--delay` is 0–900 seconds; the room server ignores a close more than 16 minutes ahead.
 - `close-cancel` works until the close fires; after that the server answers 409 and the CLI says it is too late.
 - `close-status` lists each instance as `pending` until it reports. An instance reports once all its rooms have ended, so a delayed close reports after its delay.
+- `backend status` prints the game's placement and the Durable Objects check: each blocker, and each room definition that fails. `backend set` to `durable-objects` runs the same check first. On a refusal it prints the blockers, exits 1 and changes nothing. On success it prints the operator checklist and what the move changes for new and reconnecting players. Both commands need a server at API version 49 or later.
+- `backend set` takes no confirmation prompt: the reason is the audit record. A set moves new tickets at once, and live rooms stay on their current host until they end.
 
 ### Analytics Commands
 
