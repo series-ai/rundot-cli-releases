@@ -20,6 +20,7 @@ Looking for the SDK API docs? They ship inside the `@series-inc/rundot-game-sdk`
   - [skills](#skills-commands)
   - [ai setup](#ai-setup)
   - [game](#game-commands)
+  - [store-page](#store-page-commands)
   - [generate](#generate-commands)
   - [analytics](#analytics-commands)
   - [intel](#intel-commands)
@@ -465,9 +466,11 @@ The catalog has four classes of skill:
   in the binary is documented here, not in its own skill.
 - **Coaching / subject-area skills** — `rundot-game-coach` routes by lifecycle
   stage into `rundot-analytics`, `rundot-ftue-onboarding`, `rundot-retention`,
-  `rundot-monetization-iap`, `rundot-monetization-ads`, `rundot-polish-feel`,
+  `rundot-monetization-iap`, `rundot-monetization-ads`,
+  `rundot-monetization-store`, `rundot-polish-feel`,
   `rundot-marketing-ua-analysis`, `rundot-marketing-assets`,
-  `rundot-marketing-social`, `rundot-multiplayer`, `rundot-syncplay`.
+  `rundot-marketing-social`, `rundot-market-intel`, `rundot-multiplayer`,
+  `rundot-syncplay`.
 - **Game-feature implementations** — `rundot-feature-*`: copy-in TypeScript
   templates with integration guides, one skill per system.
 - **References** — `rundot-sdk`, `rundot-new-game`.
@@ -649,7 +652,7 @@ Creates or updates the `game.config.prod.json` file in your current directory. I
 
 ### game set-name
 
-Updates the name of your game.
+Updates the name of your game right away. To change it through the store page draft (it goes live when you submit the draft), use [`rundot store-page set --name`](#store-page-commands).
 
 ```bash
 rundot game set-name "New Game Name"
@@ -666,7 +669,7 @@ rundot game set-name "New Game Name"
 
 ### game set-description
 
-Updates the description of your game.
+Updates the description of your game right away. To change it through the store page draft, use [`rundot store-page set --description`](#store-page-commands).
 
 ```bash
 rundot game set-description "New description"
@@ -720,6 +723,29 @@ rundot game comments --thread "$COMMENT_ID"
 - `--thread <comment-id>`: Top-level comment ID to inspect with its active replies oldest-first
 - `--json`: Print one camelCase JSON page object to stdout (diagnostics go to stderr)
 - `--env`: Environment to target (Series-internal)
+
+### game comments reply
+
+Replies to a player comment on your game. The reply posts as the signed-in account (or as the creator of the `rk_` key), with the same rules as a reply from the app: length limit, allowed links only, moderation, and notifications to the player. The app shows the Creator mark only when that account owns the game. Replies to a reply are filed under the top-level comment. Requires an owner/editor login or the game's `rk_` deploy key, and community guidelines accepted in the app. Limit: 5 comments per minute per account.
+
+```bash
+# Find the comment, then reply to it
+rundot game comments --thread "$COMMENT_ID"
+rundot game comments reply "$COMMENT_ID" --message "Thanks! Fixed in the next build."
+
+# Print the created comment as JSON
+rundot game comments reply "$COMMENT_ID" -m "Thanks!" --game-id "$GAME_ID" --json
+```
+
+**Options:**
+
+- `<comment-id>`: ID of the comment to reply to (from `rundot game comments`)
+- `-m`, `--message <text>`: Reply text (required)
+- `--game-id`: Game ID (defaults to `game.config.<env>.json` in the current directory)
+- `--json`: Print the created comment as one JSON object to stdout (diagnostics go to stderr)
+- `--env`: Environment to target (Series-internal)
+
+The command sends the reply once and never retries. After a network error, timeout, or unreadable response, the reply may already exist: look at the top of `rundot game comments --game-id <id> --env <env>` (newest first) before you run it again.
 
 ### game upload-build
 
@@ -1271,6 +1297,25 @@ Google approves, an admin runs `mark-live`. `inventory --store google
 checks Play Console, and `retire --confirm-deleted --delete-in-play-console`
 lets the worker delete the listing before the slot is released.
 
+Each package can include one video. For Apple, add
+`"appPreview": { "file": "videos/app-preview.mp4" }` to `store-listing.json`.
+Put a portrait iPhone MP4 at that path. Use H.264, AAC stereo, and a frame size
+of 886 × 1920. Keep it between 15 and 30 seconds and at or below 50 MiB.
+For Play, set `"promoVideoUrl": "https://www.youtube.com/watch?v=VIDEO_ID"`
+to a public or unlisted video that meets the Play preview requirements.
+
+Leaving out the video field keeps the existing draft, pending, or live video.
+To replace a video, submit the new file or URL. This release supports adding and
+replacing videos. To resubmit a rejected video revision, include the file or URL.
+
+RUN.game screens the Apple file and reviews both videos with sound. Admins
+approve the exact revision in Admin. The admin CLI also accepts `--video-reviewed`
+after the reviewer watches the video. For Apple, an operator downloads the
+approved MP4 from Admin and adds it in App Store Connect. Play sends with a video
+stay manual until the operator enables `inventory --store google --video-send on`
+after the required Play Console check. See the
+[store listing runbook](../docs/store-listing-automation-runbook.md).
+
 For Google Play, pass `--ai-assets all` or `--ai-assets none` to declare the same
 answer for all images at submit. For a mixed package, add an entry such as
 `{"file":"images/play-phone/01.png","aiGeneratedOrEdited":true}` to `images`
@@ -1334,6 +1379,45 @@ SQL-backed exports share four admission slots per warehouse. If all four are in 
 `rundot analytics queries` has a separate limit of 10 requests per 60-second window.
 Run exports in sequence. If HTTP 429 includes `Retry after N seconds.`, wait that long and
 run the failed command again. If the CLI shows no delay, stop the batch and try again later.
+
+## Store Page Commands
+
+Manage your game's store page: name, description, cover and up to 8 screenshots. Edits go to one draft
+per game on the server, shared with Studio's Store page panel. Nothing reaches players until you submit:
+name and description then go live at once, and screenshots go to review (straight to live on a game that
+isn't public). The cover is a project file that ships with your next `rundot deploy` (after a build, in a
+project with a build step).
+
+Every command takes `--game-id` (read from `game.config.<env>.json` when omitted) and `--json`.
+
+| Command | What it does |
+|---|---|
+| `rundot store-page status` | Live page, unsubmitted changes, review state and reviewer message, library use (n/30), local cover |
+| `rundot store-page set [--name <s>] [--description <s> \| --description-file <path>] [--cover <jpg>]` | Name and description go to the draft; `--cover` checks a 512x512 JPEG (at most 1 MB) and writes it to `public/thumbnail.jpg` (`thumbnail.jpg` in a project without `package.json`), removing the other cover files |
+| `rundot store-page screenshots add <file...> [--at <n>] [--caption <s>]` | Upload PNG, JPEG or WebP images (20 MB each) in parallel; the ones that pass moderation join the draft in order from position `--at`. `--caption` applies to every image |
+| `rundot store-page screenshots remove <ref>` | Remove a screenshot from the draft (the image stays in the library) |
+| `rundot store-page screenshots move <ref> --to <n>` | Move a screenshot to position `n` |
+| `rundot store-page screenshots caption <ref> [<text> \| --clear]` | Set or clear a caption |
+| `rundot store-page diff` | The draft against the live page: added, removed, moved and recaptioned screenshots |
+| `rundot store-page submit [--yes]` | Show the diff, confirm, submit |
+| `rundot store-page discard [--yes]` | Show the diff, confirm, throw the draft away |
+| `rundot store-page withdraw [--yes]` | Withdraw the screenshots waiting for review |
+| `rundot store-page library list` | The image library and where each image is used |
+| `rundot store-page library prune [--yes]` | Delete images not on the live page, in review or in the draft |
+
+`<ref>` is `#n` or `n` (1-based position in the draft's screenshot list) or a media ID. Quote `#n` in a
+shell, where `#` starts a comment.
+
+`submit` and `discard` act only on the changes they showed. If the draft changes in the meantime they show
+the new diff and ask again; with `--yes` they exit 1. Without a terminal, or with `--json`, `submit`, `discard`,
+`withdraw` and `library prune` need `--yes`.
+
+```bash
+rundot store-page set --name "Star Hopper" --description-file description.txt
+rundot store-page screenshots add shots/*.png
+rundot store-page diff
+rundot store-page submit
+```
 
 ## Generate Commands
 
@@ -1457,9 +1541,9 @@ rundot generate image --prompt "A brave knight in golden armor, fantasy game art
 - `--game-id`: Game ID (reads from `game.config.prod.json` if not provided).
 - `--out`: Output file path.
 - `--aspect-ratio`: Aspect ratio (e.g. `16:9`, `1:1`).
-- `--model`: Model to use for generation (default: `gemini-3.1-flash-image-preview`).
-- `--image-size`: Native output resolution `1K`, `2K`, or `4K` (only supported by `gemini-3-pro-image-preview`).
-- `--background`: Native background mode `auto`, `transparent`, or `opaque` (requires a GPT Image `--model` such as `gpt-image-2`, `gpt-image-2.5-flare`, or `gpt-image-2.5-sunburst`; default is Gemini).
+- `--model`: Model to use for generation (list ids with `rundot generate image-models`; default: the server's default model).
+- `--image-size`: Native output resolution `1K`, `2K`, or `4K` (only some models support it; the server's error names them).
+- `--background`: Native background mode `auto`, `transparent`, or `opaque` (only some models support it; the server's error names them).
 - `--custom-param`: Pass an allowlisted model-specific parameter as `key=value` (repeatable, alias `--provider-option`; e.g. `--custom-param background=transparent`).
 - `--negative-prompt`: Negative guidance text (max 1000 chars).
 - `--seed`: Reproducibility seed.
@@ -1822,10 +1906,10 @@ rundot generate 3d --mode text-to-3d --prompt "A stone pillar" --json
 - `--image-url`: URL of the input image (required for `image-to-3d` if you do not provide `--image-file-key`).
 - `--image-file-key`: Creator-storage file key of the input image.
 - `--mode`: Generation mode: `image-to-3d` or `text-to-3d` (default: `image-to-3d`).
-- `--provider`: 3D model provider: `pixal3d`, `hunyuan3d-v3.1-pro`, `trellis-2`, `meshy` (Meshy 7.1), `tripo-v2.5`, `rodin-v2.5` (default: `hunyuan3d-v3.1-pro`).
+- `--provider`: 3D provider id (default: `hunyuan3d-v3.1-pro`). An unknown id is rejected with the list of accepted providers.
 - `--quality`: Generation quality: `draft`, `standard`, `high` (default: `standard`).
-- `--seed`: Reproducibility seed. Meshy image-to-3d ignores it.
-- `--back-image-url`, `--left-image-url`, `--right-image-url`, `--top-image-url`, `--bottom-image-url`: Additional view images for `image-to-3d` (Hunyuan: up to 6 total images; Rodin: up to 5 total; Meshy: up to 4 total).
+- `--seed`: Reproducibility seed. Some providers ignore it.
+- `--back-image-url`, `--left-image-url`, `--right-image-url`, `--top-image-url`, `--bottom-image-url`: Additional view images for `image-to-3d`. Only some providers accept multi-view input, and the number of views varies by provider.
 - `--game-id`: Game ID for billing (optional; omitted values bill the creator account).
 - `--max-credits`: Maximum credits allowed for generation (non-negative safe integer).
 - `--out`: Output file path (default: `output.glb`).
@@ -1951,18 +2035,20 @@ its bytes to your storage quota**.
 
 Competitive market intelligence for creators — rankings, modeled downloads,
 Steam and Roblox census metrics, ad-creative galleries, and full competitor
-dossiers.
+dossiers. The `rundot-market-intel` skill teaches coding agents how to read
+these figures (coverage, units, period, nulls) and write a cited brief.
 
 **Access & pricing.** Intel is gated to paying creators (creator tier or
-higher) and switchable via a server-side kill-switch. It's priced in RUN.world
+higher) and switchable via a server-side kill-switch. One exception:
+`trending` is free for any signed-in user. Intel is priced in RUN.world
 credits (1,000 credits = $1):
 
 | Action | Cost |
 |---|---|
-| `search`, `snapshot`, `whats-hot`, `zeitgeist`, `balance` | Free (rate-limited) |
+| `trending` | Free for any signed-in user (rate-limited) |
+| `search`, `snapshot`, `whats-hot`, `zeitgeist`, `balance` | Free with a creator tier (rate-limited) |
 | `dossier` download of an existing dossier | A free weekly allowance per tier (creator 1 … max 5), then **1,000 credits** each |
 | `dossier --generate` (build a dossier that doesn't exist yet) | **10,000 credits**, charged only on success |
-| Weekly "What's Hot" email | Free with an active subscription |
 
 Every command is **agent-operable**: each supports `--json` for structured
 output, and non-interactive spending is flag-driven — no command ever charges
@@ -2027,7 +2113,12 @@ rundot intel dossier "Slay the Spire" --generate --yes  # skip the interactive p
 ```
 
 The full report: snapshot + qualitative teardown (signed, time-limited document
-and screenshot URLs) + the UA creative gallery. Without `--confirm-spend` an
+and screenshot URLs, including `ua-creatives.md` when confirmed ad creatives exist,
+and `teardown.evidenceQuality` indicating whether gameplay footage or store
+screenshots grounded the teardown) + the UA creative gallery (ranked across
+evergreen winners, media-backed creatives, and recent launches, with signed
+poster/keyframe/video URLs, longevity, platforms, and Meta coverage notes). Without
+`--confirm-spend` an
 overage prints the cost and exits non-zero; without `--generate` a missing
 dossier prints the generation cost and exits non-zero. The free weekly allowance
 applies only to downloading a dossier that already exists; it cannot fund
@@ -2041,7 +2132,7 @@ coupon consumed and reset date or the credits charged and balance afterward.
 rundot intel whats-hot
 ```
 
-The global "What's Hot" market digest (aggregate movers). Free.
+The iOS "What's Hot" daily digest (chart movers). Free. It has no Roblox, Steam, or Android rows today. Use `zeitgeist` for those platforms.
 
 ### intel zeitgeist
 
@@ -2050,7 +2141,7 @@ rundot intel zeitgeist
 rundot intel zeitgeist --json
 ```
 
-The weekly cross-platform digest (Mobile, PC, Video, Search) plus upcoming
+The weekly cross-platform digest (Mobile, PC, Roblox, Video, Search) plus upcoming
 events and awareness windows (`thisWeek`, `nextMonth`, `next90`). Free.
 
 ### intel balance
@@ -2064,12 +2155,21 @@ pending generations. Pending generations show the credits committed to them and
 are charged when each completes. The free allowance is explicitly for existing
 dossier downloads only — it cannot be used to generate one.
 
-### intel subscribe
+### intel trending
 
 ```bash
-rundot intel subscribe         # opt in to the weekly What's Hot email
-rundot intel subscribe --off   # opt out
+rundot intel trending
+rundot intel trending --store steam --limit 5 --json
 ```
+
+The daily board of emerging games: hot breakouts, upcoming launches, and
+sustained iOS climbers, each with its dossier status (`ready`, `pending`,
+`missing`, or `unavailable`). Built once per day after the chart collects.
+Free for any signed-in user. Dossier commands print only when your tier
+can open dossiers. Top emerging games with no dossier are started
+automatically at system cost, within a small daily cap, so they are often
+ready before you ask. (The weekly What's Hot email is retired. This board
+is its replacement.)
 
 ## Social Launch Packet Commands
 
@@ -2461,8 +2561,12 @@ Inspect and moderate live leaderboards, cohort buckets, and anti-cheat bans. Eve
 # Show leaderboard config and instance IDs for a date (defaults to today)
 rundot leaderboard config [--date <iso-date>] [--save <path>] [--game-id <id>]
 
-# List top scores for a global board or cohort bucket ID
-rundot leaderboard scores <leaderboard-id> [--include-shadow-banned] [--limit <n>] [--save <path>]
+# List top scores for a global board or cohort bucket ID (--details adds metadata/telemetry/anti-cheat; --json prints raw JSON)
+rundot leaderboard scores <leaderboard-id> [--include-shadow-banned] [--limit <n>] [--details] [--json] [--save <path>]
+
+# Audit top scores or frozen unsettled reward cohorts using a local NDJSON verifier executable
+rundot leaderboard audit <leaderboard-id> --top 50 --verifier <exe> [--verifier-arg <arg>...] [--verifier-version <ver>] [--action none|remove|ban] [--cache <path>] [--timeout-sec <n>]
+rundot leaderboard audit --pending-cohorts [--mode <mode>] [--period <period>] --verifier <exe> [--verifier-arg <arg>...] [--action none|remove|ban] [--release] [--cache <path>]
 
 # View a player's score, trust state, and cohort bucket/tier details (JSON)
 rundot leaderboard player <leaderboard-id> <profile-id> [--save <path>]
@@ -2484,6 +2588,7 @@ rundot leaderboard shadowbanned [--limit <n>] [--save <path>] [--game-id <id>]
 
 - **Cohort buckets:** `leaderboard scores`, `player`, `stats`, `remove`, and `reset` all accept the cohort bucket ID returned by the API. Calling `leaderboard player <baseId> <profile-id>` returns a `cohort` object (`bucketId`, `tierKey`, `lane`, `quarantined`, `periodInstance`) when the global board ID and profile identify one cohort assignment.
 - **Banning & rewards:** `rundot leaderboard ban` moves scores to shadow across every discovered global board and cohort bucket and voids pending unclaimed league rewards for that player (unbanning restores board visibility but does not restore voided rewards).
+- **Post-hoc auditing & cohort release:** `rundot leaderboard audit` pipes score details as NDJSON to `--verifier` on stdin and expects one `{ profileId, verdict: "pass"|"fail"|"skip", computedScore?, reason? }` JSON object per line on stdout. Mutations run only after a clean exit `0` with complete verdicts; `--action remove` calls the conditional removal endpoint with `expectedScore` / `expectedSubmittedAt` preconditions (`409` reported as `stale`). `--cache` requires `--verifier-version` and also hashes local verifier file contents. With `--pending-cohorts --release`, all real participants in each frozen bucket are audited and settled with a verified SHA-256 score-set digest (refusing partial `--top` audits).
 
 ## Rooms Commands
 
@@ -2602,13 +2707,18 @@ rundot rooms admin backend status <gameId>
 
 # Move a game's rooms to a host. --reason is required and kept with the placement
 rundot rooms admin backend set <gameId> --host <cloud-run|durable-objects> --reason <text>
+
+# Roll back DO-owned persistent/singleton worlds (state, R2->GCS history, chat) and move a game back to cloud-run
+rundot rooms admin backend rollback-worlds <gameId> --reason <text> [--close-live]
+rundot rooms admin backend rollback-worlds <gameId> --abort-migration
 ```
 
 - `list` warns when the server hit its 2000-room read cap: the list is then incomplete and every count is a lower bound. A room's state is `live`, `orphaned` (its instance has no fresh heartbeat), or `closes in <t> [<close-id>]` when a close is pending.
-- `close` authorizes the whole scope, not a list: the server re-resolves the scope when the close arrives. Before sending (with or without `--yes`) it prints the environment, the scope and an estimate of the rooms and players it covers right now, with a preview of those rooms. Orphaned rooms are skipped: nothing is listening on their instance. `--delay` is 0–900 seconds; the room server ignores a close more than 16 minutes ahead.
+- `close` authorizes the whole scope, not a list: the server re-resolves the scope when the close arrives. Before sending (with or without `--yes`) it prints the environment, the scope and an estimate of the rooms and players it covers right now, with a preview of those rooms. Orphaned rooms are skipped: nothing is listening on their instance. `--delay` is 0–900 seconds; the room server ignores a close more than 16 minutes ahead. Supports both Cloud Run and Durable Objects rooms when DO host control is configured.
 - `close-cancel` works until the close fires; after that the server answers 409 and the CLI says it is too late.
 - `close-status` lists each instance as `pending` until it reports. An instance reports once all its rooms have ended, so a delayed close reports after its delay.
-- `backend status` prints the game's placement and the Durable Objects check: each blocker, and each room definition that fails. `backend set` to `durable-objects` runs the same check first. On a refusal it prints the blockers, exits 1 and changes nothing. On success it prints the operator checklist and what the move changes for new and reconnecting players. Both commands need a server at API version 49 or later.
+- `backend status` prints the game's placement and the Durable Objects check: each blocker, and each room definition that fails. `backend set` to `durable-objects` runs the same check first (including the 64-seat preflight ceiling until Gate G5 passes). On a refusal it prints the blockers, exits 1 and changes nothing. On success it prints the operator checklist and what the move changes for new and reconnecting players. Both commands need a server at API version 50 or later.
+- `backend set` to `cloud-run` refuses (`409 do_worlds_require_rollback`) if the game owns persistent or singleton worlds on Durable Objects; run `backend rollback-worlds` (API version 62 or later) instead. `backend rollback-worlds` acquires a game-level migration fence, optionally closes live DO rooms (`--close-live`), exports each DO world back to Firestore/GCS/Node chat, and flips placement to `cloud-run` atomically once every world succeeds (`--abort-migration` clears the lock after a partial failure).
 - `backend set` takes no confirmation prompt: the reason is the audit record. A set moves new tickets at once, and live rooms stay on their current host until they end.
 
 ### Analytics Commands
@@ -2616,6 +2726,7 @@ rundot rooms admin backend set <gameId> --host <cloud-run|durable-objects> --rea
 ```bash
 rundot analytics queries
 rundot analytics export retention_by_platform_rollup_v1 --game-id <id>
+rundot analytics export retention_by_version_30d --game-id <id>
 ```
 
 Use the published export to match the Creator Hub's counts and UTC cohort
@@ -2624,6 +2735,10 @@ return to the same game on the specified UTC day. The cohort platform comes
 from the first session. A return on any platform counts. The
 `retention_by_platform_30d` key is the legacy live warehouse diagnostic and
 can report different platform counts.
+
+Use `retention_by_version_30d` to compare D1, D7, and D30 between game versions.
+Each player counts in the version and platform of their first session. Check
+`dN_below_floor` before you compare versions: it marks cohorts below 100 players.
 
 ## Usage Examples
 
