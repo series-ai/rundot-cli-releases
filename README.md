@@ -300,6 +300,8 @@ rundot deploy
 
 **Version Bumping:**
 
+Until a game's first public build, private builds count `0.1.0`, `0.1.1`, … whatever `--bump` says, and the first `--public` deploy ships as `1.0.0`. After that:
+
 - `major`: 1.0.0 → 2.0.0 (breaking changes)
 - `minor`: 1.0.0 → 1.1.0 (new features)
 - `patch`: 1.0.0 → 1.0.1 (bug fixes)
@@ -450,13 +452,19 @@ else, including unset, is `cli`.
 RUN ships a set of public AI skills (`SKILL.md` guides your coding agent reads —
 Claude Code, Codex, Cursor, Pi) for building, deploying, and monetizing games.
 
-The skills are **embedded in the `rundot` binary**, so there is nothing to fetch
-and no separate version to track: `rundot update` updates your skills along with
-the CLI. Install copies each skill into your agent's skills directory
+The skills come from the **RUN skills registry** (`GET /v1/creator-skills` on
+the active environment's server), the same table Studio reads, so a skill change
+reaches creators without a CLI release. Skills commands need the network
+(except `uninstall`) and no login. Install copies each skill into your agent's skills directory
 (`.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.pi/skills/`), and a
 ledger under `rundot/skills/installed.json` records a checksum of every file so
 updates never overwrite edits you've made — your changes are always preserved
 unless you pass `--force`.
+
+Each skill has a CLI status in the registry: `on`, `beta` or `off`. `ai setup`
+and `skills install` with no name install the `on` skills. A `beta` skill shows
+in `skills list` labelled beta and is installed only by naming it
+(`rundot skills install <id>`); once installed it is updated like any other.
 
 The catalog has four classes of skill:
 
@@ -477,28 +485,28 @@ The catalog has four classes of skill:
 
 The dividing line: **a skill that documents a CLI command group is a reference of
 `rundot-cli`; a skill that documents game code, SDK behavior, or design strategy
-stays its own skill.** `rundot-deploy` was folded in under that rule and is
-listed in `manifest.json`'s top-level `"retired"` array, alongside
-`rundot-marketing` and `rundot-monetization` — both already split into the
-`rundot-marketing-*` / `rundot-monetization-*` skills — and `rundot-mobile-ux`,
-renamed to `rundot-polish-feel`. All three are still installed in the agent
-directories of anyone who ran `ai setup` before the change.
+stays its own skill.**
 
-**Retiring a skill.** Removing an id from `skills` doesn't clean up the copies
-already sitting in creators' agent directories. Add it to `"retired"` instead
-(alongside deleting its folder), and `ai setup`, `skills install`, `skills update`
-and the nudge prune it on their next run via the same edit-preserving path
-`skills uninstall` uses — files the creator edited are kept, empty dirs are
-pruned, and the ledger row is narrowed to the survivors. `--force` is never used
-for a prune. The user-visible line is `Removed N retired RUN skill(s).`
+**Retiring a skill.** Set its CLI status to `off` in the registry. The seed
+script marks every skill in the folder CLI `on`, so until the admin screen
+ships, a retired skill also leaves the folder and `manifest.json` before the next seed. `ai setup`, `skills install`,
+`skills update` and the nudge remove an installed skill the registry no longer
+offers, through the same edit-preserving path `skills uninstall` uses — files the
+creator edited are kept, empty dirs are pruned, and the ledger row is narrowed to
+the survivors. `--force` is never used for a prune. The user-visible line is
+`Removed N retired RUN skill(s).` A file a new version of a skill drops is
+removed the same way.
 
-**Adding a skill.** A brand-new catalog entry doesn't install itself either. The
+**Adding a skill.** A brand-new `on` skill doesn't install itself. The
 nudge reports it (`N new RUN skill(s) available — run 'rundot ai setup' to
 install them.`) so an existing install can pick it up; `ai setup` /
 `skills install` do the writing.
 
-Skill content lives under `venus_cli/Assets/Skills/` (one folder per skill +
-`manifest.json`). The `systems/`, `shared/`, `docs/`, and
+Until the admin screen ships, skill content is edited under
+`venus_cli/Assets/Skills/` (one folder per skill + `manifest.json`) and copied
+into each environment's registry with `node scripts/creator-skills/seed.mjs
+--env <env>`, run from the repository root. The seed reads the git index, so
+stage your skill edits first. The `systems/`, `shared/`, `docs/`, and
 `references/run-sdk-notes.md` payloads inside the feature/new-game/sdk skills
 are **generated** — vendored from the private
 [run-game-helpers](https://github.com/series-ai/run-game-helpers) repo by
@@ -531,8 +539,8 @@ starts importing the SDK upstream would silently ship without its SDK notes.
 ### ai setup
 
 The one-command front door. Auto-detects which coding agents you use (from
-`.claude/`, `.agents/`, `.cursor/`, `.pi/`, or `CLAUDE.md`) and installs all RUN
-skills for them at project scope. Falls back to Claude if nothing is detected.
+`.claude/`, `.agents/`, `.cursor/`, `.pi/`, or `CLAUDE.md`) and installs every
+non-beta RUN skill for them at project scope. Falls back to Claude if nothing is detected.
 
 ```bash
 rundot ai setup            # confirm the detected agents, then install
@@ -541,9 +549,10 @@ rundot ai setup --yes      # install without prompting
 
 ### skills list
 
-Lists every available skill and, per agent, its install state for the resolved
-scope: `not-installed`, `installed` (matches the embedded version), `needs-update`
-(an unmodified install from an older binary), or `modified` (you edited it).
+Lists every skill the registry offers, beta ones labelled, and, per agent, its
+install state for the resolved scope: `not-installed`, `installed` (matches the
+latest version), `needs-update` (an unmodified install of an older version), or
+`modified` (you edited it).
 
 ```bash
 rundot skills list
@@ -552,11 +561,11 @@ rundot skills list --scope user --json
 
 ### skills install
 
-Installs a named skill (or all skills if omitted). With no `--agent`, it installs
+Installs a named skill, beta ones included (or every non-beta skill if omitted). With no `--agent`, it installs
 for every detected agent, falling back to Claude when none are detected.
 
 ```bash
-rundot skills install                          # all skills, detected agents
+rundot skills install                          # every non-beta skill, detected agents
 rundot skills install rundot-cli               # one skill
 rundot skills install --agent cursor --agent claude
 rundot skills install --scope user             # install into your home dir
@@ -567,14 +576,14 @@ rundot skills install --scope user             # install into your home dir
 
 ### skills update
 
-Re-installs the embedded version over skills already tracked in the ledger,
+Installs the latest version over skills already tracked in the ledger,
 preserving any files you've edited (unless `--force`). Never installs new skills —
 an empty ledger is a no-op.
 
 ```bash
 rundot skills update
 rundot skills update rundot-cli --agent claude
-rundot skills update --force                    # take the embedded version everywhere
+rundot skills update --force                    # take the latest version everywhere
 ```
 
 ### skills uninstall
@@ -1120,6 +1129,17 @@ A pause keeps the original end date. Use a new campaign for a different budget
 or flight window. RUN staff can pass `--platform-funded` at `prepare` to fund an
 AppLovin beta campaign on RUN money.
 
+For a D7 or D28 ROAS campaign, add `--applovin-optimization d28-roas` and
+`--target-roas 100` at `prepare`, and omit `--target-cpi`. The target is a
+percent from 1 to 9999, so 200 means 2x. Use at least 5 countries and a
+flight of 14 to 30 days. Give each entry in `creativeFamilies` one
+`verticalPath` and one `videoPath`. Each family then ships as its own
+creative set, and a ROAS launch needs at least 10 sets (at most 20). Run `preview` to see
+the sets, then `submit --dry-run` to check the full request with no upload.
+The server account policy must list the ROAS day, or submit fails before any
+upload. See `docs/applovin-ads-pilot-runbook.md` for the current Ads Manager
+goal blocker before you try a live D28 proof.
+
 ### AppLovin pilots for RUN operators
 
 Use an interactive RUN admin login and set `RUNDOT_BETA_FEATURES=1`.
@@ -1202,8 +1222,8 @@ Meta Dynamic Creative (placement delivery or any web leg) enforces a combined
 limit of 10 images and videos. In asset-pool mode without a web leg, app-only
 campaigns allow up to 30 images and 10 separate videos. Google campaigns allow up
 to 20 source images (square + vertical + landscape); each ad uses 20 of their
-landscape, square and portrait versions. Google `purchase` campaigns also generate
-and ship six videos (two each in 16:9, 9:16 and 1:1), uploaded to YouTube at submit. When `campaign.json` has no ad copy,
+landscape, square and portrait versions. Google `purchase` campaigns, and platform-funded
+Google install campaigns with an app leg, also generate and ship six videos (two each in 16:9, 9:16 and 1:1), uploaded to YouTube at submit. When `campaign.json` has no ad copy,
 `marketing generate` has RUN's ad copywriter write five distinct headlines and
 primary texts; `--refresh-copy` replaces existing copy. See [Marketing Creative Best Practices](venus_cli/Assets/Marketing/prepare-help.md) for full delivery rules and family planning.
 
@@ -1295,7 +1315,22 @@ Google approves, an admin runs `mark-live`. `inventory --store google
 --release-hold on|off` pauses new worker jobs around an Android release.
 `reset-to-manual --store google` clears a stopped worker job after an admin
 checks Play Console, and `retire --confirm-deleted --delete-in-play-console`
-lets the worker delete the listing before the slot is released.
+lets the worker delete the listing before the slot is released. `retire --revert-active`
+moves active referencing Meta campaigns off the page first.
+
+To move an existing live, paused, or pending-review Meta Android or iOS campaign
+onto or off a Play CSL or App Store CPP in place (same campaign and ad set,
+spend and insights preserved; Meta resets ad-set learning):
+
+```bash
+rundot marketing update-store-page --name <campaign> --csl auto --dry-run
+rundot marketing update-store-page --name <campaign> --csl <slug|auto|off> [--csl-delivery placement|asset-pool]
+rundot marketing update-store-page --name <campaign> --cpp <uuid|auto|off>
+```
+
+If an in-place store-page update stops part way, RUN admins clear the campaign
+lock after checking Meta Ads Manager with
+`rundot marketing store-page-repair --name <campaign> --clear`.
 
 Each package can include one video. For Apple, add
 `"appPreview": { "file": "videos/app-preview.mp4" }` to `store-listing.json`.
@@ -1325,8 +1360,9 @@ declare that image again. Listings with missing answers use the manual Play
 Console step.
 
 `marketing prepare --network meta` inherits a live, enabled store page into
-`campaign.json` (`storePageSource`). `--csl off` / `--cpp off` opt the campaign
-out (`storePageOptOut`).
+`campaign.json` (`storePageSource`). `--network google` inherits the Play listing
+on a campaign with an Android leg; the operator attaches it in Google Ads by hand
+before flight. `--csl off` / `--cpp off` opt the campaign out (`storePageOptOut`).
 
 ## Apple Ads marketing (beta)
 
@@ -1889,6 +1925,8 @@ rundot image edit --prompt "put the character from image 1 into the scene from i
 
 Generate a 3D model (GLB) from a text prompt or an input image.
 
+`generate 3d`, `remesh-3d`, `retopo-3d` and `rig-3d` accept `--wait`: wait until the model is saved before exiting. They already do; pass it from scripts that need the file when the command returns.
+
 ```bash
 # Text-to-3D generation
 rundot generate 3d --mode text-to-3d --prompt "A fantasy treasure chest" --out ./chest.glb
@@ -2170,6 +2208,24 @@ can open dossiers. Top emerging games with no dossier are started
 automatically at system cost, within a small daily cap, so they are often
 ready before you ask. (The weekly What's Hot email is retired. This board
 is its replacement.)
+
+### intel mechanic-trends
+
+```bash
+rundot intel mechanic-trends
+rundot intel mechanic-trends --platform ios --limit 10
+rundot intel mechanic-trends --json
+```
+
+External gameplay mechanic trends across Steam worldwide `top-played`, US iOS
+(`top-free`, `top-paid`, `top-grossing`), and US Google Play (`top-free`,
+`top-paid`, `top-grossing`). Groups top-50 chart games by theme-free gameplay
+mechanic and compares two adjacent seven-day windows (`currentShare`,
+`changePercentagePoints`, `contributingGames`, and `leadingGameShare` to flag
+single-hit concentration), plus Steam release counts for classified games. Free
+(subscriber-gated). Use `--platform <steam|ios|google_play>` to filter signals,
+`--limit <1-100>` to bound text rows per signal, and `--json` for the raw v1
+feed.
 
 ## Social Launch Packet Commands
 
